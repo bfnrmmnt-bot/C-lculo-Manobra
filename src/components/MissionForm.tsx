@@ -14,6 +14,15 @@ interface MissionFormProps {
   ranks?: Rank[];
 }
 
+const getDefaultDateTimeLocal = (daysOffset: number, time: string): string => {
+  const date = new Date();
+  date.setDate(date.getDate() + daysOffset);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}T${time}`;
+};
+
 export default function MissionForm({ 
   currentMissions, 
   onAddMission, 
@@ -36,9 +45,9 @@ export default function MissionForm({
   const [rankId, setRankId] = useState(selectedRankId);
   const [zeroFoodDates, setZeroFoodDates] = useState<string[]>([]);
   
-  // Set default dates appropriately based on current year 2026
-  const [startDate, setStartDate] = useState('2026-06-01T08:00');
-  const [endDate, setEndDate] = useState('2026-06-02T12:00');
+  // Default dates based on today's current local date
+  const [startDate, setStartDate] = useState(() => getDefaultDateTimeLocal(0, '06:00'));
+  const [endDate, setEndDate] = useState(() => getDefaultDateTimeLocal(1, '20:00'));
   const [errorMsg, setErrorMsg] = useState('');
 
   // Simulation state
@@ -80,8 +89,8 @@ export default function MissionForm({
       setLocation('');
       setOsPag('');
       setOsDme('');
-      setStartDate('2026-06-01T08:00');
-      setEndDate('2026-06-02T12:00');
+      setStartDate(getDefaultDateTimeLocal(0, '06:00'));
+      setEndDate(getDefaultDateTimeLocal(1, '20:00'));
       setZeroFoodDates([]);
     }
   }, [editingMission]);
@@ -197,8 +206,9 @@ export default function MissionForm({
     setOsPag('');
     setOsDme('');
     setZeroFoodDates([]);
-    // Advance default dates forward to prevent overlapping accidentally
-    setStartDate(endDate);
+    // Reset default dates back to today's current date for the next new mission
+    setStartDate(getDefaultDateTimeLocal(0, '06:00'));
+    setEndDate(getDefaultDateTimeLocal(1, '20:00'));
   };
 
   const getDurationString = (hours: number) => {
@@ -230,7 +240,16 @@ export default function MissionForm({
   const dailyAdditionalValue = selectedRankObj.soldo * 0.02 * 0.7255;
 
   const simRankObj = ranks.find(r => r.id === simRankId) || ranks.find(r => r.id === 'terceiro_sargento') || ranks[1] || ranks[0];
-  const simDailyAdditionalValue = simRankObj.soldo * 0.02 * 0.7255;
+  const simDailyBrutoAdditionalValue = simRankObj.soldo * 0.02;
+  const simDailyIrDeduction = simDailyBrutoAdditionalValue * 0.2745;
+  const simDailyAdditionalValue = simDailyBrutoAdditionalValue * 0.7255;
+
+  const directTotalDays = directN10 + directN5 + directN1;
+  const directFoodTotal = directN10 * RATES.N10 + directN5 * RATES.N5 + directN1 * RATES.N1;
+  const directManeuverBruto = directTotalDays * simDailyBrutoAdditionalValue;
+  const directIrDeduction = directManeuverBruto * 0.2745;
+  const directManeuverLiquido = directTotalDays * simDailyAdditionalValue;
+  const directTotalLiquido = directFoodTotal + directManeuverLiquido;
 
   // Inverse calculation helper based on food rate + Grat REP VI (with 27.45% IR discount)
   const parsedPaidValue = parseFloat(paidValueInput.replace(',', '.')) || 0;
@@ -750,7 +769,7 @@ export default function MissionForm({
                       2. Calcular por Quantidade
                     </h5>
                     <p className="text-[11px] text-zinc-500 leading-snug mb-3">
-                      Insira livremente a quantidade de cada tipo de cota de alimentação para obter o somatório instantâneo calculado.
+                      Insira livremente a quantidade de cada tipo de cota para calcular o total com GRAT REP VI (2%) e desconto de Imposto de Renda (27,45% de IR).
                     </p>
 
                     <div className="mb-3 bg-white p-2.5 rounded-xl border border-zinc-150 text-[10.5px] text-zinc-600 space-y-1">
@@ -758,8 +777,16 @@ export default function MissionForm({
                         Posto/Graduação: <strong className="text-emerald-850 font-semibold">{simRankObj.name}</strong>
                       </div>
                       <div className="flex justify-between">
-                        <span>Grat REP VI líquida (2% - 27,45% IR):</span>
-                        <strong className="font-mono text-zinc-700">{formatBRL(simDailyAdditionalValue)}/dia</strong>
+                        <span>GRAT REP VI bruta (2%):</span>
+                        <strong className="font-mono text-zinc-700">{formatBRL(simDailyBrutoAdditionalValue)}/dia</strong>
+                      </div>
+                      <div className="flex justify-between text-rose-600">
+                        <span>Desconto IR (27,45%):</span>
+                        <strong className="font-mono">-{formatBRL(simDailyIrDeduction)}/dia</strong>
+                      </div>
+                      <div className="flex justify-between border-t border-zinc-100 pt-1">
+                        <span>GRAT REP VI líquida:</span>
+                        <strong className="font-mono text-emerald-800">{formatBRL(simDailyAdditionalValue)}/dia</strong>
                       </div>
                     </div>
 
@@ -870,17 +897,25 @@ export default function MissionForm({
 
                   <div className="pt-2.5 border-t border-dashed border-zinc-200 flex flex-col justify-end text-right bg-white p-3 rounded-xl border border-zinc-150 space-y-1">
                     <div className="flex justify-between text-[11px] text-zinc-600 font-medium">
-                      <span>Alimentação:</span>
-                      <span className="font-mono">{formatBRL(directN10 * 135 + directN5 * 67.5 + directN1 * 13.5)}</span>
+                      <span>Alimentação (isenta de IR):</span>
+                      <span className="font-mono">{formatBRL(directFoodTotal)}</span>
                     </div>
-                    <div className="flex justify-between text-[11px] text-zinc-600 font-medium border-b border-zinc-100 pb-1">
-                      <span>Grat. REP OP líquida:</span>
-                      <span className="font-mono">{formatBRL((directN10 + directN5 + directN1) * simDailyAdditionalValue)}</span>
+                    <div className="flex justify-between text-[11px] text-zinc-600 font-medium">
+                      <span>GRAT REP VI bruta (2%):</span>
+                      <span className="font-mono">{formatBRL(directManeuverBruto)}</span>
+                    </div>
+                    <div className="flex justify-between text-[11px] text-rose-600 font-semibold">
+                      <span>Imposto de Renda (-27,45%):</span>
+                      <span className="font-mono">-{formatBRL(directIrDeduction)}</span>
+                    </div>
+                    <div className="flex justify-between text-[11px] text-zinc-700 font-semibold border-t border-zinc-100 border-b py-1">
+                      <span>GRAT REP VI líquida:</span>
+                      <span className="font-mono">{formatBRL(directManeuverLiquido)}</span>
                     </div>
                     <div className="flex flex-col text-right pt-1">
                       <span className="text-[9px] text-zinc-400 uppercase font-bold tracking-wider">Total Calculado Líquido</span>
                       <span className="text-xl font-bold font-mono text-emerald-850 mt-0.5">
-                        {formatBRL((directN10 * (135 + simDailyAdditionalValue)) + (directN5 * (67.5 + simDailyAdditionalValue)) + (directN1 * (13.5 + simDailyAdditionalValue)))}
+                        {formatBRL(directTotalLiquido)}
                       </span>
                       <span className="text-[9.5px] text-zinc-500 font-mono mt-0.5">
                         ({directN10}x N10 + {directN5}x N5 + {directN1}x N1)
