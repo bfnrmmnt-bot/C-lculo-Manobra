@@ -44,6 +44,7 @@ export default function MissionForm({
   const [osDme, setOsDme] = useState('');
   const [rankId, setRankId] = useState(selectedRankId);
   const [zeroFoodDates, setZeroFoodDates] = useState<string[]>([]);
+  const [customAllowances, setCustomAllowances] = useState<Record<string, 'N10' | 'N5' | 'N1' | 'ZERO'>>({});
   
   // Default dates based on today's current local date
   const [startDate, setStartDate] = useState(() => getDefaultDateTimeLocal(0, '06:00'));
@@ -82,6 +83,7 @@ export default function MissionForm({
       setEndDate(editingMission.endDate);
       setRankId(editingMission.rankId);
       setZeroFoodDates(editingMission.zeroFoodDates || []);
+      setCustomAllowances(editingMission.customAllowances || {});
       setActiveTab('register');
     } else {
       setTitle('');
@@ -92,6 +94,7 @@ export default function MissionForm({
       setStartDate(getDefaultDateTimeLocal(0, '06:00'));
       setEndDate(getDefaultDateTimeLocal(1, '20:00'));
       setZeroFoodDates([]);
+      setCustomAllowances({});
     }
   }, [editingMission]);
 
@@ -172,6 +175,15 @@ export default function MissionForm({
     }
 
     if (editingMission && onUpdateMission) {
+      const validDates = new Set(formDates);
+      const prunedCustomAllowances: Record<string, 'N10' | 'N5' | 'N1' | 'ZERO'> = {};
+      Object.keys(customAllowances).forEach((dateKey) => {
+        if (validDates.has(dateKey)) {
+          prunedCustomAllowances[dateKey] = customAllowances[dateKey];
+        }
+      });
+      const prunedZeroFoodDates = zeroFoodDates.filter((d) => validDates.has(d));
+
       onUpdateMission({
         ...editingMission,
         title: title.trim(),
@@ -182,7 +194,8 @@ export default function MissionForm({
         startDate,
         endDate,
         rankId,
-        zeroFoodDates,
+        zeroFoodDates: prunedZeroFoodDates,
+        customAllowances: prunedCustomAllowances,
       });
     } else {
       // Call callback to persist mission with the selected rankId
@@ -206,6 +219,7 @@ export default function MissionForm({
     setOsPag('');
     setOsDme('');
     setZeroFoodDates([]);
+    setCustomAllowances({});
     // Reset default dates back to today's current date for the next new mission
     setStartDate(getDefaultDateTimeLocal(0, '06:00'));
     setEndDate(getDefaultDateTimeLocal(1, '20:00'));
@@ -462,6 +476,81 @@ export default function MissionForm({
 
 
 
+
+            {editingMission && formDates.length > 0 && (
+              <div className="p-4 bg-zinc-50 border border-zinc-200 rounded-2xl space-y-2.5" id="edit-daily-food-container">
+                <div className="flex items-center gap-1.5 font-bold text-zinc-800 text-xs uppercase tracking-wider">
+                  <CalendarClock className="w-4 h-4 text-emerald-800" />
+                  Alimentação por Dia (Ajuste de Divergência)
+                </div>
+                <p className="text-[11px] text-zinc-500 leading-normal">
+                  Altere manualmente a cota de cada dia caso haja divergência no pagamento. A GRAT REP VI é mantida normalmente.
+                </p>
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                  {formDates.map((dateStr, idx) => {
+                    const currentOverride: 'AUTO' | 'N10' | 'N5' | 'N1' | 'ZERO' =
+                      customAllowances[dateStr] || (zeroFoodDates.includes(dateStr) ? 'ZERO' : 'AUTO');
+                    const [year, month, day] = dateStr.split('-').map(Number);
+                    const dateObj = new Date(year, month - 1, day);
+                    const formattedDate = dateObj.toLocaleDateString('pt-BR', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      weekday: 'short',
+                    });
+
+                    return (
+                      <div
+                        key={dateStr}
+                        className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl border border-zinc-200 bg-white text-xs"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-mono text-zinc-400">Dia {idx + 1}</span>
+                          <span className="font-semibold text-zinc-800 capitalize">{formattedDate}</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {(
+                            [
+                              { label: 'Auto', value: 'AUTO', activeClass: 'bg-zinc-800 text-white border-zinc-800', idleClass: 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100' },
+                              { label: 'N10', value: 'N10', activeClass: 'bg-emerald-700 text-white border-emerald-700', idleClass: 'bg-emerald-50/70 text-emerald-800 border-emerald-200 hover:bg-emerald-100' },
+                              { label: 'N5', value: 'N5', activeClass: 'bg-sky-700 text-white border-sky-700', idleClass: 'bg-sky-50/70 text-sky-800 border-sky-200 hover:bg-sky-100' },
+                              { label: 'N1', value: 'N1', activeClass: 'bg-rose-700 text-white border-rose-700', idleClass: 'bg-rose-50/70 text-rose-800 border-rose-200 hover:bg-rose-100' },
+                              { label: 'Zerar', value: 'ZERO', activeClass: 'bg-amber-600 text-white border-amber-600', idleClass: 'bg-amber-50/70 text-amber-900 border-amber-200 hover:bg-amber-100' },
+                            ] as const
+                          ).map((opt) => {
+                            const isActive = currentOverride === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => {
+                                  const nextCustom = { ...customAllowances };
+                                  const nextZero = zeroFoodDates.filter((d) => d !== dateStr);
+                                  if (opt.value === 'AUTO') {
+                                    delete nextCustom[dateStr];
+                                  } else if (opt.value === 'ZERO') {
+                                    nextCustom[dateStr] = 'ZERO';
+                                    nextZero.push(dateStr);
+                                  } else {
+                                    nextCustom[dateStr] = opt.value;
+                                  }
+                                  setCustomAllowances(nextCustom);
+                                  setZeroFoodDates(nextZero);
+                                }}
+                                className={`text-[10px] px-2 py-0.5 rounded-md border font-bold transition-all cursor-pointer ${
+                                  isActive ? `${opt.activeClass} shadow-2xs` : opt.idleClass
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {editingMission ? (
               <div className="flex flex-col sm:flex-row gap-2">

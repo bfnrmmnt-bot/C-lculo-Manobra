@@ -68,9 +68,55 @@ export default function MissionHistory({
     });
   };
 
-  // Helper to check if any day in a mission was degraded to N1
-  const hasDegradedCheck = (payments: DailyPayment[]) => {
-    return payments.some((p) => p.originalType !== p.assignedType);
+  // Helper to check if any day in a mission was automatically degraded to N1 (excluding manual overrides)
+  const hasDegradedCheck = (payments: DailyPayment[], mission?: Mission) => {
+    return payments.some((p) => {
+      const hasManual =
+        Boolean(mission?.customAllowances?.[p.dateString]) ||
+        Boolean(mission?.zeroFoodDates?.includes(p.dateString));
+      return !hasManual && p.originalType !== p.assignedType;
+    });
+  };
+
+  const hasManualOverrideCheck = (mission?: Mission) => {
+    if (!mission) return false;
+    const hasCustom = mission.customAllowances && Object.keys(mission.customAllowances).length > 0;
+    const hasZero = mission.zeroFoodDates && mission.zeroFoodDates.length > 0;
+    return Boolean(hasCustom || hasZero);
+  };
+
+  const handleOverrideDayAllowance = (
+    mission: Mission,
+    dateStr: string,
+    value: 'AUTO' | 'N10' | 'N5' | 'N1' | 'ZERO'
+  ) => {
+    const updatedCustomAllowances = { ...(mission.customAllowances || {}) };
+    const updatedZeroFoodDates = [...(mission.zeroFoodDates || [])];
+
+    if (value === 'AUTO') {
+      delete updatedCustomAllowances[dateStr];
+      const zeroIndex = updatedZeroFoodDates.indexOf(dateStr);
+      if (zeroIndex > -1) {
+        updatedZeroFoodDates.splice(zeroIndex, 1);
+      }
+    } else if (value === 'ZERO') {
+      updatedCustomAllowances[dateStr] = 'ZERO';
+      if (!updatedZeroFoodDates.includes(dateStr)) {
+        updatedZeroFoodDates.push(dateStr);
+      }
+    } else {
+      updatedCustomAllowances[dateStr] = value;
+      const zeroIndex = updatedZeroFoodDates.indexOf(dateStr);
+      if (zeroIndex > -1) {
+        updatedZeroFoodDates.splice(zeroIndex, 1);
+      }
+    }
+
+    onUpdateMission({
+      ...mission,
+      customAllowances: updatedCustomAllowances,
+      zeroFoodDates: updatedZeroFoodDates,
+    });
   };
 
   // State to track selected day in the calendar
@@ -414,35 +460,13 @@ export default function MissionHistory({
                       <button
                         key={opt.value}
                         type="button"
-                        onClick={() => {
-                          const updatedCustomAllowances = { ...(associatedMission.customAllowances || {}) };
-                          const updatedZeroFoodDates = [...(associatedMission.zeroFoodDates || [])];
-                          
-                          if (opt.value === 'AUTO') {
-                            delete updatedCustomAllowances[activeSelectedDateStr];
-                            const zeroIndex = updatedZeroFoodDates.indexOf(activeSelectedDateStr);
-                            if (zeroIndex > -1) {
-                              updatedZeroFoodDates.splice(zeroIndex, 1);
-                            }
-                          } else if (opt.value === 'ZERO') {
-                            updatedCustomAllowances[activeSelectedDateStr] = 'ZERO';
-                            if (!updatedZeroFoodDates.includes(activeSelectedDateStr)) {
-                              updatedZeroFoodDates.push(activeSelectedDateStr);
-                            }
-                          } else {
-                            updatedCustomAllowances[activeSelectedDateStr] = opt.value as 'N10' | 'N5' | 'N1';
-                            const zeroIndex = updatedZeroFoodDates.indexOf(activeSelectedDateStr);
-                            if (zeroIndex > -1) {
-                              updatedZeroFoodDates.splice(zeroIndex, 1);
-                            }
-                          }
-                          
-                          onUpdateMission({
-                            ...associatedMission,
-                            customAllowances: updatedCustomAllowances,
-                            zeroFoodDates: updatedZeroFoodDates
-                          });
-                        }}
+                        onClick={() =>
+                          handleOverrideDayAllowance(
+                            associatedMission,
+                            activeSelectedDateStr,
+                            opt.value as 'AUTO' | 'N10' | 'N5' | 'N1' | 'ZERO'
+                          )
+                        }
                         className={`text-[11px] px-3 py-1.5 rounded-xl border font-bold transition-all cursor-pointer ${
                           isActive 
                             ? 'ring-2 ring-emerald-800 bg-emerald-950 text-white border-emerald-950 scale-102 shadow-xs'
@@ -502,7 +526,9 @@ export default function MissionHistory({
           <div className="space-y-4" id="mission-timeline-items">
             {sortedCalculations.map((calc) => {
               const isExpanded = expandedMissionId === calc.missionId;
-              const hasCapping = hasDegradedCheck(calc.payments);
+              const missionObj = missions.find((m) => m.id === calc.missionId);
+              const hasCapping = hasDegradedCheck(calc.payments, missionObj);
+              const hasManualOverride = hasManualOverrideCheck(missionObj);
               const brutoManeuverPay = calc.maneuverPay / 0.7255;
               const irDeduction = brutoManeuverPay * 0.2745;
 
@@ -528,6 +554,12 @@ export default function MissionHistory({
                           <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200/50 px-2 py-0.5 rounded-full">
                             <AlertTriangle className="w-3 h-3 text-amber-600" />
                             Cota Alimentação Degradada
+                          </span>
+                        )}
+                        {hasManualOverride && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-900 bg-sky-50 border border-sky-200/70 px-2 py-0.5 rounded-full">
+                            <CalendarClock className="w-3 h-3 text-sky-600" />
+                            Alimentação Ajustada
                           </span>
                         )}
                       </div>
@@ -655,42 +687,59 @@ export default function MissionHistory({
                   {/* Expanded payment breakdowns */}
                   {isExpanded && (
                     <div className="bg-zinc-50/50 border-t border-zinc-200 p-4 space-y-2" id={`expansion-panel-${calc.missionId}`}>
-                      <h5 className="text-[11px] font-bold text-zinc-500 uppercase tracking-widest block mb-2">Comprovante de Distribuição de Cotas</h5>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-2">
+                        <h5 className="text-[11px] font-bold text-zinc-500 uppercase tracking-widest">
+                          Comprovante de Distribuição de Cotas
+                        </h5>
+                        <span className="text-[10px] text-zinc-400">
+                          Altere a alimentação de qualquer dia em caso de divergência
+                        </span>
+                      </div>
                       
                       <div className="divide-y divide-zinc-200/60 border border-zinc-200 bg-white rounded-xl overflow-hidden shadow-xs">
                         {calc.payments.map((p, pIdx) => {
-                          const isDegraded = p.originalType !== p.assignedType;
+                          const currentOverride: 'AUTO' | 'N10' | 'N5' | 'N1' | 'ZERO' =
+                            missionObj?.customAllowances?.[p.dateString] ||
+                            (missionObj?.zeroFoodDates?.includes(p.dateString) ? 'ZERO' : 'AUTO');
+                          const isManual = currentOverride !== 'AUTO';
+                          const isDegraded = !isManual && p.originalType !== p.assignedType;
                           const dFormatted = new Date(p.dateString + 'T00:00:00').toLocaleDateString('pt-BR');
+                          const badgeColorClass =
+                            p.assignedType === 'N10'
+                              ? 'text-emerald-900 bg-emerald-50 border-emerald-200'
+                              : p.assignedType === 'N5'
+                              ? 'text-sky-900 bg-sky-50 border-sky-200'
+                              : 'text-rose-900 bg-rose-50 border-rose-200';
 
                           return (
-                            <div key={pIdx} className="p-3 flex flex-col gap-1.5 text-xs">
-                              <div className="flex justify-between items-center">
+                            <div key={pIdx} className="p-3 flex flex-col gap-2 text-xs">
+                              <div className="flex flex-wrap justify-between items-center gap-2">
                                 <div className="flex items-center gap-2">
                                   <span className="text-zinc-650 bg-zinc-100 border border-zinc-150 px-2 py-0.5 rounded font-mono text-[10px]">
                                     {dFormatted}
                                   </span>
                                   <span className="text-zinc-600 font-sans font-medium">
-                                    Cota do Dia {pIdx + 1} de missão acumulada
+                                    Cota do Dia {pIdx + 1} de missão
                                   </span>
                                 </div>
 
-                                <div className="flex items-center gap-4">
+                                <div className="flex items-center gap-3">
                                   <div className="text-right">
                                     {p.rate === 0 ? (
-                                      <div className="flex flex-col items-end">
-                                        <span className="text-[11px] text-amber-850 text-amber-800 font-bold bg-amber-50 px-1.5 py-0.5 rounded flex items-center gap-1 border border-amber-200">
-                                          Alimentação Zerada
-                                        </span>
-                                      </div>
+                                      <span className="text-[10.5px] text-amber-800 font-bold bg-amber-50 px-2 py-0.5 rounded-lg inline-flex items-center gap-1 border border-amber-200">
+                                        Alimentação Zerada
+                                      </span>
+                                    ) : isManual ? (
+                                      <span className={`font-bold border px-2 py-0.5 rounded-lg text-[10.5px] inline-flex items-center gap-1 ${badgeColorClass}`}>
+                                        {p.assignedType} (Manual)
+                                      </span>
                                     ) : isDegraded ? (
-                                      <div className="flex flex-col items-end">
-                                        <span className="text-[11px] text-amber-750 text-amber-700 font-bold bg-amber-50 px-1.5 py-0.5 rounded flex items-center gap-1 border border-amber-105">
-                                          <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
-                                          Degradado para {p.assignedType}
-                                        </span>
-                                      </div>
+                                      <span className="text-[10.5px] text-amber-700 font-bold bg-amber-50 px-2 py-0.5 rounded-lg inline-flex items-center gap-1 border border-amber-200">
+                                        <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
+                                        Degradado para {p.assignedType}
+                                      </span>
                                     ) : (
-                                      <span className="text-emerald-990 text-emerald-900 font-bold bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded-lg text-[10.5px]">
+                                      <span className={`font-bold border px-2 py-0.5 rounded-lg text-[10.5px] ${badgeColorClass}`}>
                                         {p.assignedType}
                                       </span>
                                     )}
@@ -702,10 +751,69 @@ export default function MissionHistory({
                                 </div>
                               </div>
 
-                              <div className="flex justify-between pl-2 text-[10px] text-zinc-500 italic">
-                                <span>Alimentação de Missão: {formatBRL(p.rate)} {p.rate === 0 && <span className="text-amber-800 font-bold font-sans not-italic ml-1">(Zerada pelo Usuário)</span>}</span>
+                              <div className="flex flex-wrap justify-between gap-1 pl-2 text-[10px] text-zinc-500 italic">
+                                <span>
+                                  Alimentação de Missão: {formatBRL(p.rate)}
+                                  {p.rate === 0 && (
+                                    <span className="text-amber-800 font-bold font-sans not-italic ml-1">(Zerada)</span>
+                                  )}
+                                </span>
                                 <span>GRAT REP VI (Líquido -27,45% IR): {formatBRL(p.maneuverAllowance || 0)}</span>
                               </div>
+
+                              {missionObj && (
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1 pl-2 border-t border-zinc-100">
+                                  <span className="text-[10px] text-zinc-400 font-semibold mr-0.5">Alterar cota:</span>
+                                  {(
+                                    [
+                                      {
+                                        label: 'Auto',
+                                        value: 'AUTO',
+                                        activeClass: 'bg-zinc-800 text-white border-zinc-800',
+                                        idleClass: 'bg-zinc-50 text-zinc-600 border-zinc-200 hover:bg-zinc-100',
+                                      },
+                                      {
+                                        label: 'N10',
+                                        value: 'N10',
+                                        activeClass: 'bg-emerald-700 text-white border-emerald-700',
+                                        idleClass: 'bg-emerald-50/70 text-emerald-800 border-emerald-200 hover:bg-emerald-100',
+                                      },
+                                      {
+                                        label: 'N5',
+                                        value: 'N5',
+                                        activeClass: 'bg-sky-700 text-white border-sky-700',
+                                        idleClass: 'bg-sky-50/70 text-sky-800 border-sky-200 hover:bg-sky-100',
+                                      },
+                                      {
+                                        label: 'N1',
+                                        value: 'N1',
+                                        activeClass: 'bg-rose-700 text-white border-rose-700',
+                                        idleClass: 'bg-rose-50/70 text-rose-800 border-rose-200 hover:bg-rose-100',
+                                      },
+                                      {
+                                        label: 'Zerar',
+                                        value: 'ZERO',
+                                        activeClass: 'bg-amber-600 text-white border-amber-600',
+                                        idleClass: 'bg-amber-50/70 text-amber-900 border-amber-200 hover:bg-amber-100',
+                                      },
+                                    ] as const
+                                  ).map((opt) => {
+                                    const isActive = currentOverride === opt.value;
+                                    return (
+                                      <button
+                                        key={opt.value}
+                                        type="button"
+                                        onClick={() => handleOverrideDayAllowance(missionObj, p.dateString, opt.value)}
+                                        className={`text-[10px] px-2 py-0.5 rounded-md border font-bold transition-all cursor-pointer ${
+                                          isActive ? `${opt.activeClass} shadow-2xs` : opt.idleClass
+                                        }`}
+                                      >
+                                        {opt.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
                             </div>
                           );
                         })}
